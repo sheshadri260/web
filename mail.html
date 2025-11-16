@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Mini Habit Tracker</title>
+  <style>
+    :root{--bg:#0f1724;--card:#0b1220;--accent:#7c3aed;--muted:#9aa4b2;--glass:rgba(255,255,255,0.04)}
+    *{box-sizing:border-box}
+    body{font-family:Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;margin:0;background:linear-gradient(180deg,#071129 0%, #08182a 100%);color:#e6eef6;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px}
+    .app{width:100%;max-width:820px}
+    header{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px}
+    header h1{font-size:20px;margin:0}
+    header p{margin:0;color:var(--muted);font-size:13px}
+
+    .card{background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));border-radius:14px;padding:18px;box-shadow:0 6px 20px rgba(2,6,23,0.6);}
+
+    .form{display:flex;gap:10px;margin-bottom:14px}
+    .form input[type="text"]{flex:1;padding:10px 12px;border-radius:10px;border:1px solid var(--glass);background:transparent;color:inherit}
+    .btn{background:var(--accent);border:none;color:white;padding:10px 14px;border-radius:10px;cursor:pointer}
+    .btn.secondary{background:transparent;border:1px solid rgba(255,255,255,0.06);color:var(--muted)}
+
+    .habits{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+    .habit{background:rgba(255,255,255,0.02);padding:12px;border-radius:10px;display:flex;flex-direction:column;gap:8px}
+    .habit .top{display:flex;align-items:center;justify-content:space-between}
+    .habit h3{margin:0;font-size:15px}
+    .meta{font-size:12px;color:var(--muted)}
+    .days{display:flex;gap:6px;flex-wrap:wrap}
+    .day{width:32px;height:32px;border-radius:6px;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,0.03);cursor:pointer}
+    .day.done{background:linear-gradient(90deg,var(--accent),#4f46e5);color:white}
+    .controls{display:flex;gap:8px}
+
+    footer{margin-top:14px;display:flex;gap:8px;justify-content:flex-end}
+
+    @media (max-width:520px){header{flex-direction:column;align-items:flex-start;gap:6px}}
+  </style>
+</head>
+<body>
+  <main class="app">
+    <header>
+      <div>
+        <h1>Mini Habit Tracker</h1>
+        <p>Quickly add habits, check them off for today, and track streaks — stores data locally.</p>
+      </div>
+      <div class="meta" id="today">Today: —</div>
+    </header>
+
+    <section class="card">
+      <form id="addForm" class="form" onsubmit="return false">
+        <input id="habitInput" type="text" placeholder="Add a habit (e.g. Read 20 pages)" required maxlength="60">
+        <button id="addBtn" class="btn" type="button">Add</button>
+        <button id="clearBtn" class="btn secondary" type="button">Clear All</button>
+      </form>
+
+      <div id="habits" class="habits" aria-live="polite"></div>
+
+      <footer>
+        <button id="exportBtn" class="btn secondary" type="button">Export JSON</button>
+        <button id="importBtn" class="btn secondary" type="button">Import JSON</button>
+      </footer>
+    </section>
+  </main>
+
+  <script>
+    // Simple Mini Habit Tracker
+    // Data model saved in localStorage under key HABITS_v1
+
+    const KEY = 'HABITS_v1'
+    const daysToShow = 7 // last N days
+
+    const el = id => document.getElementById(id)
+    const todayEl = el('today')
+    const habitsEl = el('habits')
+    const addBtn = el('addBtn')
+    const clearBtn = el('clearBtn')
+    const exportBtn = el('exportBtn')
+    const importBtn = el('importBtn')
+    const habitInput = el('habitInput')
+
+    // Utility: format date as YYYY-MM-DD
+    function fmt(d){
+      const y = d.getFullYear()
+      const m = String(d.getMonth()+1).padStart(2,'0')
+      const day = String(d.getDate()).padStart(2,'0')
+      return `${y}-${m}-${day}`
+    }
+
+    function getToday(){return fmt(new Date())}
+
+    // load and save
+    function load(){
+      try{const raw = localStorage.getItem(KEY); return raw? JSON.parse(raw): []}catch(e){console.error(e); return []}
+    }
+    function save(data){localStorage.setItem(KEY, JSON.stringify(data))}
+
+    // initialize
+    function init(){
+      todayEl.textContent = 'Today: ' + new Date().toLocaleDateString()
+      render()
+    }
+
+    // create a new habit
+    function addHabit(title){
+      const data = load()
+      const id = Date.now().toString(36)
+      data.unshift({id,title,created:getToday(),checks:[]})
+      save(data)
+      render()
+    }
+
+    function clearAll(){
+      if(!confirm('Clear ALL habits? This cannot be undone.')) return
+      localStorage.removeItem(KEY)
+      render()
+    }
+
+    // toggle a day's check for a habit
+    function toggleCheck(habitId, date){
+      const data = load()
+      const h = data.find(x=>x.id===habitId)
+      if(!h) return
+      const idx = h.checks.indexOf(date)
+      if(idx>=0) h.checks.splice(idx,1)
+      else h.checks.push(date)
+      save(data)
+      render()
+    }
+
+    // compute streak: number of consecutive days up to today
+    function streakFor(h){
+      const checks = new Set(h.checks)
+      let count = 0
+      const today = new Date()
+      for(let i=0;i<365;i++){
+        const d = new Date(); d.setDate(today.getDate()-i)
+        const f = fmt(d)
+        if(checks.has(f)) count++
+        else break
+      }
+      return count
+    }
+
+    function recentDates(n){
+      const arr = []
+      const today = new Date()
+      for(let i=n-1;i>=0;i--){
+        const d = new Date(); d.setDate(today.getDate()-i)
+        arr.push({label:d.toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'}), iso:fmt(d)})
+      }
+      return arr
+    }
+
+    function render(){
+      const data = load()
+      habitsEl.innerHTML = ''
+      const dates = recentDates(daysToShow)
+      if(data.length===0){
+        habitsEl.innerHTML = '<p style="color:var(--muted)">No habits yet — add one above to get started.</p>'
+        return
+      }
+
+      data.forEach(h => {
+        const card = document.createElement('article')
+        card.className = 'habit'
+        const top = document.createElement('div'); top.className='top'
+        const title = document.createElement('h3'); title.textContent = h.title
+        const meta = document.createElement('div'); meta.className='meta'; meta.textContent = 'Created: ' + h.created + ' • Streak: ' + streakFor(h)
+        top.appendChild(title); top.appendChild(meta)
+
+        const daysWrap = document.createElement('div'); daysWrap.className='days'
+        dates.forEach(d=>{
+          const btn = document.createElement('button')
+          btn.className = 'day'
+          if(h.checks && h.checks.includes(d.iso)) btn.classList.add('done')
+          btn.textContent = new Date(d.iso).getDate()
+          btn.title = d.label
+          btn.onclick = ()=>toggleCheck(h.id, d.iso)
+          daysWrap.appendChild(btn)
+        })
+
+        const controls = document.createElement('div'); controls.className='controls'
+        const del = document.createElement('button'); del.className='btn secondary'; del.textContent='Delete'; del.onclick = ()=>{if(confirm('Delete this habit?')){deleteHabit(h.id)}}
+        const edit = document.createElement('button'); edit.className='btn secondary'; edit.textContent='Edit'; edit.onclick = ()=>{const newT = prompt('Edit habit title', h.title); if(newT && newT.trim()){updateHabitTitle(h.id,newT.trim())}}
+        controls.appendChild(edit); controls.appendChild(del)
+
+        card.appendChild(top)
+        card.appendChild(daysWrap)
+        card.appendChild(controls)
+        habitsEl.appendChild(card)
+      })
+    }
+
+    function deleteHabit(id){
+      const data = load().filter(x=>x.id!==id)
+      save(data)
+      render()
+    }
+
+    function updateHabitTitle(id, title){
+      const data = load(); const h = data.find(x=>x.id===id); if(!h) return; h.title = title; save(data); render()
+    }
+
+    // export / import
+    function exportJSON(){
+      const data = load()
+      const blob = new Blob([JSON.stringify(data, null, 2)], {type:'application/json'})
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a'); a.href = url; a.download = 'habits.json'; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url)
+    }
+
+    function importJSON(){
+      const input = document.createElement('input'); input.type='file'; input.accept='application/json'
+      input.onchange = e=>{
+        const f = e.target.files[0]
+        if(!f) return
+        const reader = new FileReader()
+        reader.onload = ev=>{
+          try{
+            const parsed = JSON.parse(ev.target.result)
+            if(Array.isArray(parsed)){
+              save(parsed)
+              render()
+              alert('Import successful')
+            } else alert('Invalid JSON format: expected an array')
+          }catch(err){alert('Error parsing JSON')}
+        }
+        reader.readAsText(f)
+      }
+      input.click()
+    }
+
+    // wire events
+    addBtn.addEventListener('click', ()=>{
+      const v = habitInput.value.trim()
+      if(!v) return
+      addHabit(v)
+      habitInput.value = ''
+      habitInput.focus()
+    })
+
+    clearBtn.addEventListener('click', clearAll)
+    exportBtn.addEventListener('click', exportJSON)
+    importBtn.addEventListener('click', importJSON)
+
+    // keyboard add (Enter)
+    habitInput.addEventListener('keydown', (e)=>{ if(e.key === 'Enter'){ addBtn.click() } })
+
+    // init on load
+    init()
+  </script>
+</body>
+</html>
